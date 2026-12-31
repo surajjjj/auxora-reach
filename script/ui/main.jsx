@@ -1,0 +1,29 @@
+import React, { useState, useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import { api, act, onToast, ctx, day, I, Empty, Wait } from './lib.jsx';
+import { BNAV } from './business.jsx';
+import { SNAV } from './platform.jsx';
+import { Landing, Auth, Install, Profile } from './public.jsx';
+
+const theme = v => { try { if (v) localStorage.setItem('theme', v); v = localStorage.getItem('theme'); } catch { /* storage may be off */ } v = v || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = v; return v; };
+theme();
+class Guard extends React.Component { state = {}; static getDerivedStateFromError() { return { bad: true }; } render() { return this.state.bad ? <Empty t="This page could not be shown"><button className="btn" onClick={() => location.reload()}>Reload</button></Empty> : this.props.children; } }
+function App() {
+  const [me, setMe] = useState(null), [err, setErr] = useState(''), [hash, setHash] = useState(location.hash.slice(1)), [menu, setMenu] = useState(false), [toast, setToast] = useState(null), [dark, setDark] = useState(document.documentElement.dataset.theme), [prof, setProf] = useState(false);
+  onToast(setToast); const go = h => { location.hash = h; };
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.bad ? 7000 : 3000); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { api('me').then(m => { if (m.business) ctx.cur = m.business.currency; setMe(m); }, e => setErr(e.message)); const h = () => { setHash(location.hash.slice(1)); setMenu(false); scrollTo(0, 0); }; addEventListener('hashchange', h); return () => removeEventListener('hashchange', h); }, []);
+  const T = toast && <div role="status" className={'toast ' + (toast.bad ? 'bad' : '')}>{toast.t}</div>;
+  if (err) return <Empty t={err}><button className="btn" onClick={() => location.reload()}>Try again</button></Empty>; if (!me) return <Wait />;
+  if (me.install) return <><Install d={me} />{T}</>;
+  const pub = /^(login|signup|forgot|reset-|verify-)/.test(hash);
+  if (!me.user || /^(reset|verify)-/.test(hash)) return <>{pub || !me.info.landing ? <Auth key={hash} me={me} view={pub ? hash : 'login'} go={go} /> : <Landing me={me} go={go} />}{T}</>;
+  const out = () => act(() => api('logout')).then(() => { location.hash = ''; location.reload(); }), sup = !!+me.user.super && !me.as && (hash.startsWith('s-') || !me.business), w = me.business;
+  if (!sup && !w) return <><Empty t={me.blocked ? 'This business account is suspended' : 'You are not in any business'}>{me.info.support && <p>Contact {me.info.support}</p>}<p style={{ marginTop: 12 }}><button className="btn" onClick={out}>Sign out</button></p></Empty>{T}</>;
+  const nav = sup ? SNAV : BNAV, admin = sup || w.role !== 'staff', key = nav.find(x => x[3] && (hash === x[0] || hash.startsWith(x[0] + '-')))?.[0] || nav[0][0], item = nav.find(x => x[0] === key), Page = item[3], arg = hash.slice(key.length + 1);
+  return <div className={'shell ' + (sup ? 'super' : '')}><nav className={'side ' + (menu ? 'open' : '')} aria-label="Main"><div className="logo"><img src="/assets/icon.svg" alt="" />{me.info.app}</div>{nav.map(x => x.length === 1 ? <small key={x[0]}>{x[0]}</small> : x[4] && !admin ? null : <button key={x[0]} className={key === x[0] ? 'on' : ''} aria-current={key === x[0] ? 'page' : undefined} onClick={() => { go(x[0]); setMenu(false); }}><I d={x[2]} />{x[1]}</button>)}<div className="end"><button onClick={() => setProf(true)}><I d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0" />{me.user.name}</button><button onClick={out}><I d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9" />Sign out</button></div></nav>
+    <main className={sup ? 'super-main' : ''} onClick={() => menu && setMenu(false)}><div className="bar noprint"><button className="btn s menu" onClick={e => { e.stopPropagation(); setMenu(!menu); }}>Menu</button>{!sup && (me.businesses.length > 1 ? <select className="auto" aria-label="Business" value={w.id} onChange={e => act(() => api('switch', { id: +e.target.value })).then(() => location.reload())}>{me.businesses.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select> : <b>{w.name}</b>)}{sup && <span className="tag">Super admin</span>}<span className="sp" />{!sup && admin && w.kind === 'trial' && w.ok && <button className="btn s" onClick={() => go('billing')}>Trial until {day(w.ends_at)}</button>}<button className="btn s" aria-label={dark === 'dark' ? 'Use light colours' : 'Use dark colours'} onClick={() => setDark(theme(dark === 'dark' ? 'light' : 'dark'))}><I d={dark === 'dark' ? 'M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M1 12h2M21 12h2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4' : 'M20 14A8 8 0 0110 4a8 8 0 1010 10z'} /></button></div>
+      {me.as && <div className="note"><span>You are viewing <b>{w.name}</b> as super admin.</span><button className="btn s" onClick={() => act(() => api('leave')).then(() => { location.hash = 's-businesses'; location.reload(); })}>Back to super admin</button></div>}{!sup && !w.ok && <div className="note bad"><b>Your subscription has ended. Your data is safe, but nothing is sent.</b><button className="btn s" onClick={() => go('billing')}>Choose a plan</button></div>}{!+me.user.verified && !me.info.demo && !sup && <div className="note"><span>Please confirm your email address. We sent you a link.</span><button className="btn s" onClick={() => act(() => api('resend'), 'Link sent again')}>Send again</button></div>}{!sup && me.notices.map(x => <div className="note i" key={x.id}><span><b>{x.title}</b> {x.body}</span></div>)}
+      <Guard key={hash}><Page go={go} admin={admin} arg={arg} /></Guard></main>{prof && <Profile me={me} close={() => { setProf(false); }} />}{T}</div>;
+}
+createRoot(document.getElementById('app')).render(<App />);

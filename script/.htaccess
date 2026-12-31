@@ -1,0 +1,8 @@
+# Safety net for shared hosting where the site root cannot point to /public
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^(app|storage|bin|ui)(/|$) - [F,L]
+RewriteRule ^(cron\.php|README.*)$ - [F,L]
+RewriteCond %{REQUEST_URI} !^/public/
+RewriteRule ^(.*)$ public/$1 [L]

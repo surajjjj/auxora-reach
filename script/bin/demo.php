@@ -1,0 +1,74 @@
+<?php
+/**
+ * Fill a fresh installation with demo data and switch on the read-only demo mode.
+ *   php bin/demo.php            install (if needed), add demo data, demo mode on
+ * All people, shops and numbers are made up. Phone numbers use the unassigned +1 555 range.
+ */
+if (PHP_SAPI !== 'cli') exit;
+foreach (['core', 'install', 'contacts', 'messages', 'billing', 'api_platform', 'api_business'] as $f) require __DIR__ . "/../app/$f.php";
+mt_srand(7);
+if (installed() && !is_demo() && cval('SELECT COUNT(*) FROM workspaces')) exit("This installation already has businesses. Use a fresh copy for the demo.\n");
+if (!installed()) install(['name' => 'Demo Owner', 'email' => 'super@demo.test', 'password' => 'demo1234', 'base_url' => $argv[1] ?? 'http://localhost:8000', 'timezone' => 'Asia/Kolkata', 'currency' => 'USD', 'app_name' => 'AuxoraReach']);
+if (is_demo()) exit("Demo data is already here.\n");
+date_default_timezone_set(platform_tz());
+$pick = fn(array $a) => $a[mt_rand(0, count($a) - 1)]; $at = fn(float $days) => date('Y-m-d H:i:s', (int) (time() - $days * 86400));
+$first = ['Asha', 'Rohan', 'Meera', 'Kabir', 'Nisha', 'Arjun', 'Priya', 'Dev', 'Isha', 'Farhan', 'Leela', 'Omar', 'Tara', 'Vikram', 'Zoya', 'Neha', 'Sam', 'Maya', 'Liam', 'Elena', 'Noah', 'Sofia', 'Daniel', 'Grace', 'Hugo', 'Anika', 'Ravi', 'Sana', 'Jonas', 'Mira'];
+$last = ['Rao', 'Mehta', 'Kapoor', 'Iyer', 'Khan', 'Shah', 'Nair', 'Bose', 'Das', 'Joshi', 'Reed', 'Costa', 'Lane', 'Moss', 'Novak', 'Perez', 'Quinn', 'Stone', 'Verma', 'Wells'];
+$prod = [['Lavender Candle Set', 34], ['Classic Gift Box', 58], ['Cedar Soap Trio', 22], ['Linen Throw', 74], ['Clay Mug Pair', 28], ['Rose Body Oil', 31], ['Bamboo Tray', 45], ['Tea Sampler', 26]];
+$city = ['Pune', 'Mumbai', 'Bengaluru', 'Delhi', 'Jaipur', 'Kochi', 'London', 'Dubai', 'Austin', 'Toronto'];
+
+// Businesses on the platform
+$names = ['Fern & Clay', 'Blue Kettle Cafe', 'Northside Dental', 'Paper Lantern Books', 'Juniper Yoga', 'Copper Pan Kitchen', 'Little Oak Toys', 'Harbor Optics', 'Saffron Tailors', 'Pixel Print Co', 'Green Gate Nursery', 'Velvet Salon', 'Trailhead Bikes', 'Sunday Bakery', 'Cloud Nine Mattress', 'Urban Pet House', 'Olive & Thyme', 'Studio Marigold', 'Swift Movers', 'Bright Minds Academy', 'Maple Homeware', 'Riverbend Clinic', 'Kite Travel', 'Atlas Fitness', 'Honeycomb Gifts', 'Lotus Skincare'];
+$plans = crows('SELECT * FROM plans ORDER BY sort');
+cdb()->beginTransaction(); $hash = password_hash('demo1234', PASSWORD_DEFAULT);
+foreach ($names as $i => $n) {
+    $age = $i === 0 ? 330 : ([23 => 11, 24 => 6, 25 => 2][$i] ?? mt_rand(20, 350) * (1 - $i / 60)); $p = $plans[$i === 0 ? 1 : $pick([0, 0, 0, 1, 1, 1, 2])]; $o = $first[$i % 30] . ' ' . $last[$i % 20];
+    $u = cinsert('users', ['name' => $i === 0 ? 'Asha Rao' : $o, 'email' => $i === 0 ? 'admin@demo.test' : 'owner' . $i . '@example.com', 'pass' => $hash, 'verified' => 1, 'at' => $at($age), 'seen_at' => $at(mt_rand(0, 9))]);
+    $kind = $i === 0 ? 'paid' : ($age < 14 ? 'trial' : ($i === 7 ? 'gift' : 'paid')); $per = $i === 0 || mt_rand(0, 3) ? 'month' : 'year'; $end = $kind === 'trial' ? date('Y-m-d', (int) (time() + (14 - $age) * 86400)) : date('Y-m-d', time() + ($kind === 'gift' ? 900 : mt_rand($i % 6 === 5 ? -20 : 2, $per === 'year' ? 300 : 29)) * 86400);
+    if ($i > 0 && $i % 6 === 5 && $kind === 'paid') $end = date('Y-m-d', time() - mt_rand(2, 40) * 86400);
+    $w = cinsert('workspaces', ['name' => $n, 'owner_id' => $u, 'plan_id' => $p['id'], 'kind' => $kind, 'ends_at' => $end, 'timezone' => 'Asia/Kolkata', 'currency' => 'USD', 'at' => $at($age), 'contacts_n' => mt_rand(180, 9000), 'status' => $i === 18 ? 'suspended' : 'active']); cq('INSERT INTO members VALUES(?,?,?)', [$w, $u, 'owner']);
+    if ($kind === 'paid') for ($d = $age - 5; $d > 0; $d -= $per === 'year' ? 365 : 30.4) cinsert('payments', ['workspace_id' => $w, 'plan_id' => $p['id'], 'period' => $per, 'amount' => $p[$per], 'currency' => 'USD', 'gateway' => $pick(['stripe', 'stripe', 'razorpay', 'razorpay', 'manual']), 'ref' => 'demo_' . bin2hex(random_bytes(5)), 'status' => 'paid', 'at' => $at($d), 'paid_at' => $at($d)]);
+    for ($m = 0; $m < min(12, ceil($age / 30)); $m++) cq('INSERT OR IGNORE INTO usage VALUES(?,?,?,?)', [$w, date('Y-m', strtotime("first day of -$m month")), (int) (mt_rand(300, 3600) * (1 - $m * .06)), (int) (mt_rand(200, 2600) * (1 - $m * .07))]);
+}
+foreach ([[4, 1], [11, 2]] as [$w, $pl]) cinsert('payments', ['workspace_id' => $w, 'plan_id' => $plans[$pl - 1]['id'], 'period' => 'month', 'amount' => $plans[$pl - 1]['month'], 'currency' => 'USD', 'gateway' => 'manual', 'note' => 'Bank ref 88' . $w . '214', 'at' => $at(1)]);
+foreach ([['WELCOME20', 20, 0, 41], ['FESTIVE30', 30, 100, 63], ['AGENCY50', 50, 10, 10]] as $c) cinsert('coupons', ['code' => $c[0], 'percent' => $c[1], 'max_uses' => $c[2], 'used' => $c[3]]);
+cinsert('gifts', ['email' => 'owner7@example.com', 'plan_id' => $plans[1]['id'], 'years' => 5, 'used_at' => $at(200), 'workspace_id' => 8, 'at' => $at(201)]); cinsert('gifts', ['email' => 'partner@example.com', 'plan_id' => $plans[2]['id'], 'years' => 1, 'at' => $at(3)]);
+foreach ([[1, 'How do I connect WooCommerce?', 'open', 'Where do I find the consumer key?'], [6, 'Invoice with tax number', 'answered', 'Can you add our tax number to the invoice?'], [3, 'WhatsApp template rejected', 'open', 'WhatsApp rejected our offer text. What should we change?']] as $t) { $id = cinsert('tickets', ['workspace_id' => $t[0], 'user_id' => $t[0] + 1, 'subject' => $t[1], 'status' => $t[2], 'at' => $at(2), 'updated_at' => $at(1)]); cinsert('ticket_msgs', ['ticket_id' => $id, 'who' => 'Customer', 'staff' => 0, 'body' => $t[3], 'at' => $at(2)]); if ($t[2] === 'answered') cinsert('ticket_msgs', ['ticket_id' => $id, 'who' => 'Demo Owner', 'staff' => 1, 'body' => 'Yes. Add it in Settings and it appears on every new invoice.', 'at' => $at(1)]); }
+foreach (['Changed subscription: paid', 'Approved payment #31', 'Opened the business panel'] as $k => $x) audit('Demo Owner', $x, $k + 2);
+cdb()->commit();
+foreach (crows('SELECT id FROM workspaces') as $w) { use_ws((int) $w['id']); starter(); if ($w['id'] > 1) { foreach (range(1, 6) as $k) save_contact(['name' => $pick($first) . ' ' . $pick($last), 'phone' => '+1555' . sprintf('%07d', $w['id'] * 1000 + $k), 'mail_ok' => 1, 'wa_ok' => 1]); } }
+
+// One full business for the demo login
+use_ws(1); set_setting('country_code', '1'); foreach (['from_name' => 'Fern & Clay', 'from_email' => 'hello@example.com', 'brand_color' => '#1d6b57', 'mail_day' => '150', 'wa_day' => '400', 'shop' => 'fern-and-clay-demo.myshopify.com', 'synced_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 700)] as $k => $v) set_setting($k, $v);
+db()->beginTransaction(); $ids = []; $no = 1000;
+for ($i = 0; $i < 1460; $i++) {
+    $age = 360 * pow(mt_rand(1, 9999) / 10000, 1.35); $n = $pick($first) . ' ' . $pick($last); $src = $pick(['shopify', 'shopify', 'shopify', 'shopify', 'widget', 'widget', 'form', 'import', 'whatsapp', 'api']);
+    $id = insert('contacts', ['key' => '1555' . sprintf('%07d', 2000000 + $i), 'phone' => '1555' . sprintf('%07d', 2000000 + $i), 'name' => $n, 'email' => mt_rand(0, 9) < 8 ? strtolower(str_replace(' ', '.', $n)) . $i . '@example.com' : '', 'city' => $pick($city), 'source' => $src, 'tags' => $pick([',', ',', ',website,', ',instagram,', ',store visit,', ',wholesale,']), 'mail_ok' => (int) (mt_rand(0, 9) < 8), 'wa_ok' => (int) (mt_rand(0, 9) < 7), 'at' => $at($age)]); $ids[] = [$id, $age];
+    $buy = $src === 'shopify' ? 1 : (int) (mt_rand(0, 9) < 4); $d = $age - 0.01;
+    while ($buy && $d > 0) { $p = $pick($prod); $q = mt_rand(1, 3); $s = mt_rand(0, 99); $cod = mt_rand(0, 9) < 4; $day = floor($d) + (24 - $pick([9, 10, 11, 12, 13, 17, 18, 19, 20, 20, 21, 21, 22]) - mt_rand(0, 59) / 60) / 24;
+        insert('orders', ['name' => '#' . ++$no, 'contact_id' => $id, 'at' => date('Y-m-d H:i:s', min(time() - 600, strtotime(date('Y-m-d', (int) (time() - $d * 86400))) + (int) ((1 - ($day - floor($day))) * 86400))), 'amount' => $p[1] * $q, 'pay' => $cod ? 'COD' : 'PREPAID', 'state' => $s < 6 ? 'cancelled' : ($s < 11 && $cod ? 'returned' : ($d < 5 ? 'open' : 'delivered')), 'product' => $p[0], 'source' => 'shopify']); $buy = mt_rand(0, 99) < 46; $d -= mt_rand(9, 70); }
+}
+recount();
+$T = array_column(rows('SELECT id, channel||name k FROM templates'), 'id', 'k');
+insert('templates', ['name' => 'New season launch', 'channel' => 'wa', 'body' => "Hi {{1}}, our new collection is here. {{2}} has three fresh scents. Take a first look today.\n\nReply STOP to opt out.", 'button_text' => 'See the collection', 'button_url' => 'https://example.com', 'wa_name' => 'new_season_launch', 'wa_status' => 'APPROVED', 'wa_params' => '["{name}","{product}"]', 'at' => $at(40)]); $T['launch'] = (int) db()->lastInsertId();
+q("UPDATE templates SET wa_status='APPROVED', wa_name=lower(replace(name,' ','_')) WHERE channel='wa' AND wa_name=''"); q("UPDATE templates SET wa_status='PENDING' WHERE channel='wa' AND name='Welcome'");
+$send = function (array $k, string $w, string $ch, int $tpl, float $days, int $max) use ($at) {
+    foreach (rows("SELECT id,last_order FROM contacts WHERE $w ORDER BY random() LIMIT $max") as $c) { $s = $days - mt_rand(0, 700) / 1000; $ok = mt_rand(0, 99) > 1; $dl = $ok && $ch === 'wa' && mt_rand(0, 99) < 94; $rd = $dl && mt_rand(0, 99) < 71;
+        insert('queue', $k + ['contact_id' => $c['id'], 'channel' => $ch, 'template_id' => $tpl, 'order_name' => isset($k['auto_id']) ? uniqid() : '', 'status' => $ok ? 'sent' : 'failed', 'error' => $ok ? '' : ($ch === 'wa' ? 'Number is not on WhatsApp' : 'Mailbox does not exist'), 'at' => $at($s), 'sent_at' => $ok ? $at($s) : null, 'delivered_at' => $dl ? $at($s - .001) : null, 'read_at' => $rd ? $at($s - mt_rand(1, 200) / 1000) : null, 'clicked_at' => $ok && $ch === 'mail' && mt_rand(0, 99) < 13 ? $at($s - .05) : null]); }
+};
+foreach ([['Spring clear-out', 'mail', 'mailWe miss you', 'lapsed', 82, 260], ['Candle weekend', 'wa', 'launch', 'repeat', 61, 210], ['Second order nudge', 'mail', 'mailTime to reorder', 'one', 44, 310], ['VIP early access', 'wa', 'launch', 'vip', 27, 160], ['New season launch', 'wa', 'launch', 'all', 12, 420], ['Holiday gift guide', 'mail', 'mailTime to reorder', 'all', 5, 380]] as $k) { $id = insert('campaigns', ['name' => $k[0], 'channel' => $k[1], 'template_id' => $T[$k[2]], 'segment' => $k[3], 'status' => 'done', 'by_whom' => $pick(['Asha Rao', 'Claude']), 'at' => $at($k[4]), 'send_at' => $at($k[4])]); $send(['campaign_id' => $id], reach_where($k[1]) . ' AND ' . seg_where($k[3]), $k[1], $T[$k[2]], $k[4], $k[5]); q('UPDATE campaigns SET total=(SELECT COUNT(*) FROM queue WHERE campaign_id=?) WHERE id=?', [$id, $id]); }
+insert('campaigns', ['name' => 'Friday restock note', 'channel' => 'wa', 'template_id' => $T['launch'], 'segment' => 'repeat', 'status' => 'scheduled', 'repeat' => 'weekly', 'send_at' => date('Y-m-d 11:00:00', strtotime('next friday')), 'total' => (int) val('SELECT COUNT(*) FROM contacts WHERE ' . seg_where('repeat') . ' AND ' . reach_where('wa')), 'by_whom' => 'Claude', 'at' => $at(1)]);
+insert('campaigns', ['name' => 'Welcome the new city store', 'channel' => 'mail', 'template_id' => $T['mailWelcome'], 'segment' => 'city:Pune', 'status' => 'draft', 'by_whom' => 'Asha Rao', 'total' => 90, 'at' => $at(.4)]);
+q("UPDATE automations SET enabled=1, since=? WHERE name IN('Welcome mail','Confirm cash orders','Review request','Reorder reminder','Win back')", [$at(90)]);
+foreach (rows('SELECT * FROM automations WHERE enabled=1') as $a) for ($d = 88; $d > 0; $d--) $send(['auto_id' => $a['id']], reach_where($a['channel'], 'utility'), $a['channel'], (int) $a['template_id'], $d, mt_rand(1, $a['trigger'] === 'cod' ? 6 : 4));
+q('INSERT INTO orders(name,contact_id,at,amount,pay,state,product,source) SELECT \'#R\'||q.id, q.contact_id, datetime(q.sent_at,\'+\'||(abs(random())%5+1)||\' days\'), (abs(random())%6+2)*14, \'PREPAID\', \'delivered\', \'Classic Gift Box\', \'shopify\' FROM queue q WHERE q.status=\'sent\' AND q.id%17=0 AND q.sent_at<?', [$at(6)]); recount();
+insert('segments', ['name' => 'Big spenders in Pune', 'rules' => json_encode([['field' => 'city', 'value' => 'Pune'], ['field' => 'spent_min', 'value' => '150']]), 'at' => $at(20)]); insert('segments', ['name' => 'Candle buyers gone quiet', 'rules' => json_encode([['field' => 'product', 'value' => 'Candle'], ['field' => 'quiet_days', 'value' => '60']]), 'at' => $at(9)]);
+q('UPDATE forms SET views=4210, subs=?', [(int) val("SELECT COUNT(*) FROM contacts WHERE source IN('widget','form')")]); insert('forms', ['title' => 'Store visit list', 'intro' => 'Leave your number at the counter and get restock news.', 'button' => 'Add me', 'thanks' => 'Thank you, see you soon!', 'consent' => 'I agree to receive messages from Fern & Clay on WhatsApp. I can opt out any time.', 'color' => '#1d6b57', 'tag' => 'store visit', 'ask_city' => 1, 'views' => 640, 'subs' => 212, 'at' => $at(60)]);
+$talk = [['Hi, is the lavender candle back in stock?', 'Yes, it came back this morning. Shall I keep one aside?', 'Please do! I will order tonight.'], ['My parcel has not arrived yet', 'Sorry about that. It is out for delivery today.'], ['Do you ship to Dubai?'], ['Loved the gift box, thank you!', 'So happy to hear that!'], ['Can I change my address?']];
+foreach ($talk as $i => $m) { $c = $ids[$i * 9][0]; foreach ($m as $j => $t) insert('messages', ['contact_id' => $c, 'dir' => $j % 2 ? 'out' : 'in', 'body' => $t, 'who' => $j % 2 ? 'Asha Rao' : '', 'at' => $at(.6 - $i * .1 - $j * .02), 'seen' => (int) ($i < 3)]); }
+foreach ([[5, 'The gift box looked better than the photos.'], [5, 'Fast delivery and lovely packing.'], [4, 'Great mugs. One had a tiny chip, support replaced it.'], [5, 'My third order. The cedar soap is a favourite.'], [3, 'Nice throw, but the colour is darker than expected.']] as $i => $r) insert('reviews', ['contact_id' => $ids[$i * 7][0], 'name' => $first[$i + 3], 'stars' => $r[0], 'body' => $r[1], 'status' => ['featured', 'new', 'replied', 'new', 'new'][$i], 'at' => $at($i * 2 + 1)]);
+q('DELETE FROM activity'); foreach (['Claude' => 'Scheduled "Friday restock note" for Friday, 11:00', 'Asha Rao' => 'Campaign "Holiday gift guide" started for 380 contacts'] as $w => $x) note($w, $x);
+db()->commit(); count_contacts();
+cq("INSERT OR REPLACE INTO usage VALUES(1,?,?,?)", [date('Y-m'), (int) val("SELECT COUNT(*) FROM queue WHERE channel='mail' AND status='sent' AND sent_at>=?", [date('Y-m-01')]), (int) val("SELECT COUNT(*) FROM queue WHERE channel='wa' AND status='sent' AND sent_at>=?", [date('Y-m-01')])]);
+use_ws(null); set_conf('demo', '1'); set_conf('stripe_on', '1'); set_conf('razorpay_on', '1');
+echo "Demo is ready.\n  Super admin: super@demo.test / demo1234\n  Business:    admin@demo.test / demo1234\n";
